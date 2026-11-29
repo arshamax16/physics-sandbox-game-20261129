@@ -1,8 +1,8 @@
 # Girder Yard — Build it. Test it. Smash it.
 
 [![make.fun](https://make.fun/badge/best-physics-sandbox-game-20261129-0300.svg)](https://make.fun/bounty/best-physics-sandbox-game-20261129-0300)
-[![rank](https://make.fun/badge/best-physics-sandbox-game-20261129-0300/tuyullsxx1-cmd/physics-sandbox-game-20261129/rank.svg)](https://make.fun/bounty/best-physics-sandbox-game-20261129-0300)
-[![reward](https://make.fun/badge/best-physics-sandbox-game-20261129-0300/tuyullsxx1-cmd/physics-sandbox-game-20261129/reward.svg)](https://make.fun/bounty/best-physics-sandbox-game-20261129-0300)
+[![rank](https://make.fun/badge/best-physics-sandbox-game-20261129-0300/arshamax16/physics-sandbox-game-20261129/rank.svg)](https://make.fun/bounty/best-physics-sandbox-game-20261129-0300)
+[![reward](https://make.fun/badge/best-physics-sandbox-game-20261129-0300/arshamax16/physics-sandbox-game-20261129/reward.svg)](https://make.fun/bounty/best-physics-sandbox-game-20261129-0300)
 
 An original 3D construction-yard physics sandbox for the make.fun competition
 **"Make the best physics sandbox game"**. It runs in a desktop browser from
