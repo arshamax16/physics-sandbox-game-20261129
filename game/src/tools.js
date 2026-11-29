@@ -1,0 +1,220 @@
+// tools.js — the game itself: challenges, truck, wrecking ball, quake, wind,
+// TNT, the Tremor Meter and scoring. Pure logic over the engine; the DOM and
+// the renderer only listen to the events this emits.
+import { CHALLENGES, TREMOR, WORLD, TRUCK } from './config.js';
+
+export class Tools {
+  constructor(engine, yard) {
+    this.bind(engine, yard);
+    this.challengeId = 'bridge';
+    this.tremor = 0;
+    this.truck = null;
+    this.ball = null;
+    this.events = [];
+    this.result = null;
+    this.crossed = false;
+    this.windUntil = 0;
+    this.stats = { placed: 0, broken: 0, detonated: 0 };
+  }
+
+  bind(engine, yard) {
+    this.e = engine;
+    this.yard = yard;
+    this.truck = null;
+    this.ball = null;
+    this.result = null;
+    this.crossed = false;
+    this.tremor = 0;
+    this.stats = { placed: 0, broken: 0, detonated: 0 };
+  }
+
+  get challenge() { return CHALLENGES[this.challengeId]; }
+
+  selectChallenge(id) {
+    if (!CHALLENGES[id]) return;
+    this.challengeId = id;
+    this.result = null;
+    this.crossed = false;
+  }
+
+  // Every placed part feeds the Tremor Meter. A full meter fires an
+  // automatic quake — building itself is risky.
+  notePlaced(cost) {
+    this.stats.placed++;
+    this.tremor = Math.min(100, this.tremor + TREMOR.perPart);
+    if (this.tremor >= 100) {
+      this.tremor = TREMOR.resetTo;
+      this.fireQuake(TREMOR.autoQuakeLevel);
+      this.events.push({ type: 'tremor-quake', level: TREMOR.autoQuakeLevel });
+    }
+  }
+
+  spawnTruck() {
+    if (this.truck) return this.truck;
+    const startX = -WORLD.gapHalf - 14;
+    // Spawn resting on the ground (base y=0 puts the wheel centres at one
+    // radius up). Spawning in the air drops the truck and snaps its A-arms.
+    this.truck = this.yard.buildTruck(startX, 0, 1);
+    this.e.drive.on = true;
+    this.e.brake = false;
+    this.e.drive.dir = 1;
+    this.e.drive.speed = TRUCK.driveSpeed;
+    this.events.push({ type: 'truck-start' });
+    return this.truck;
+  }
+
+  stopTruck() {
+    this.e.drive.on = false;
+    this.e.brake = true;
+  }
+
+  spawnBall() {
+    if (this.ball) return this.ball;
+    const pivotX = 12, pivotY = 17;
+    const pivot = this.e.addParticle(pivotX, pivotY, { pinned: true });
+    const node = this.e.addParticle(pivotX + 6, pivotY - 8, { mass: 8 });
+    this.e.addBeam(pivot, node, { breakStrain: 1, kind: 'rope', rope: true });
+    this.ball = { node, pivot, pivotX, pivotY, radius: 0.8, dragging: false };
+    return this.ball;
+  }
+
+  dragBall(x, y) {
+    if (!this.ball) return;
+    this.ball.dragging = true;
+    this.e.px[this.ball.node] = x;
+    this.e.py[this.ball.node] = y;
+    this.e.ox[this.ball.node] = x;
+    this.e.oy[this.ball.node] = y;
+  }
+
+  releaseBall() {
+    if (this.ball) this.ball.dragging = false;
+  }
+
+  fireQuake(level) {
+    this.e.startQuake(level, 3);
+    this.events.push({ type: 'quake', level });
+  }
+
+  gust() {
+    this.e.wind = 9;
+    this.windUntil = this.e.time + 2;
+    this.events.push({ type: 'wind' });
+  }
+
+  detonateAllTnt() {
+    let count = 0;
+    for (const part of [...this.yard.parts]) {
+      if (!part.tnt || part.gone) continue;
+      const cx = part.cx ?? 0, cy = part.cy ?? 0;
+      this.e.detonate(cx, cy, 5, 26);
+      for (const b of part.beams) this.e.beams[b].alive = false;
+      part.gone = true;
+      count++;
+      this.events.push({ type: 'tnt', x: cx, y: cy });
+    }
+    this.yard.parts = this.yard.parts.filter((p) => !p.gone);
+    this.stats.detonated += count;
+    return count;
+  }
+
+  // The ball smashes: on contact it shoves the beam's joints apart with its
+  // own velocity, so structures break instead of the ball bouncing off.
+  collideBall() {
+    const ball = this.ball;
+    if (!ball || ball.dragging) return;
+    const e = this.e;
+    const bx = e.px[ball.node], by = e.py[ball.node];
+    const bvx = bx - e.ox[ball.node], bvy = by - e.oy[ball.node];
+    for (const beam of e.beams) {
+      if (!beam.alive || beam.vehicle) continue;
+      const ax = e.px[beam.a], ay = e.py[beam.a];
+      const cx = e.px[beam.b], cy = e.py[beam.b];
+      const abx = cx - ax, aby = cy - ay;
+      const len2 = abx * abx + aby * aby || 1e-9;
+      let t = ((bx - ax) * abx + (by - ay) * aby) / len2;
+      t = Math.max(0, Math.min(1, t));
+      const px = ax + abx * t, py = ay + aby * t;
+      let dx = bx - px, dy = by - py;
+      const d = Math.hypot(dx, dy);
+      if (d < ball.radius + 0.15 && d > 1e-6) {
+        const push = (ball.radius + 0.15 - d) * 0.6;
+        const nx = dx / d, ny = dy / d;
+        for (const n of [beam.a, beam.b]) {
+          if (e.inv[n] === 0) continue;
+          e.px[n] -= nx * push;
+          e.py[n] -= ny * push;
+          e.ox[n] -= bvx * 0.35;
+          e.oy[n] -= bvy * 0.35;
+        }
+        e.ox[ball.node] += bvx * 0.12;
+        e.oy[ball.node] += bvy * 0.12;
+      }
+    }
+  }
+
+  spanPercent() {
+    let maxX = -WORLD.gapHalf;
+    for (const beam of this.e.beams) {
+      if (!beam.alive) continue;
+      const mx = (this.e.px[beam.a] + this.e.px[beam.b]) / 2;
+      if (mx > maxX) maxX = mx;
+    }
+    return Math.max(0, Math.min(100, ((maxX + WORLD.gapHalf) / (WORLD.gapHalf * 2)) * 100));
+  }
+
+  maxHeight() {
+    // Pinned joints (abutments, the ball's crane pivot) are not built height.
+    let h = 0;
+    for (let i = 0; i < this.e.px.length; i++) {
+      if (this.e.dead[i] || this.e.inv[i] === 0) continue;
+      if (this.ball && i === this.ball.node) continue;
+      if (this.e.py[i] > h) h = this.e.py[i];
+    }
+    return h;
+  }
+
+  step(dt) {
+    if (this.e.wind !== 0 && this.e.time > this.windUntil) this.e.wind = 0;
+    this.tremor = Math.max(0, this.tremor - TREMOR.decayPerSec * dt);
+    this.collideBall();
+    this.stats.broken += this.e.broken.length;
+    if (this.e.broken.length > 0) {
+      const b = this.e.broken[0];
+      this.events.push({
+        type: 'break',
+        x: (this.e.px[b.a] + this.e.px[b.b]) / 2,
+        y: (this.e.py[b.a] + this.e.py[b.b]) / 2,
+        n: this.e.broken.length,
+      });
+    }
+    // Truck crossed the far bank?
+    if (this.truck && !this.crossed) {
+      const xs = this.truck.body.map((n) => this.e.px[n]);
+      const cx = xs.reduce((a, b) => a + b, 0) / xs.length;
+      if (cx > WORLD.gapHalf + 2.5) {
+        this.crossed = true;
+        this.stopTruck();
+        const spent = this.yard.spent;
+        const points = 1000 + 2 * Math.max(0, this.challenge.budget - spent);
+        this.result = {
+          title: '★ TRUCK CROSSED!',
+          points,
+          lines: [
+            `${points} pts`,
+            `${this.stats.broken} parts broken`,
+            `$${spent} spent of $${this.challenge.budget}`,
+            'The truck is parked on the far bank.',
+          ],
+        };
+        this.events.push({ type: 'crossed', points });
+      }
+    }
+  }
+
+  takeEvents() {
+    const evs = this.events;
+    this.events = [];
+    return evs;
+  }
+}
