@@ -67,11 +67,15 @@ export class Input {
       // V3: beam/rope drags start on a joint or a bank — dragging empty
       // space orbits instead of silently spending money on a beam to
       // nowhere. The footer says so, and now the code does it too.
-      if (!this.handlers.nearAnchor(w.x, w.y)) {
+      // The anchor is the joint's particle index: the beam attaches to the
+      // joint you grabbed, wherever it has swayed to by release time.
+      // A bare bank point has no joint yet — it founds one (anchor null).
+      const anchor = this.handlers.anchorNode(w.x, w.y);
+      if (anchor === null && !this.handlers.onBank(w.x, w.y)) {
         this.dragging = { kind: 'orbit', sx: ev.clientX, sy: ev.clientY };
         return;
       }
-      this.dragging = { kind: 'build', sx: this.snap(w.x), sy: this.snap(w.y), wx: w.x, wy: w.y };
+      this.dragging = { kind: 'build', sx: this.snap(w.x), sy: this.snap(w.y), wx: w.x, wy: w.y, anchor };
     });
     c.addEventListener('pointermove', (ev) => {
       const d = this.dragging;
@@ -101,7 +105,7 @@ export class Input {
         return;
       }
       const w = this.toWorld(ev.clientX, ev.clientY);
-      this.handlers.onBuildHover(this.snap(w.x), this.snap(w.y), d.sx, d.sy);
+      this.handlers.onBuildHover(this.snap(w.x), this.snap(w.y), d.sx, d.sy, d.anchor);
     });
     const up = (ev) => {
       const d = this.dragging;
@@ -109,7 +113,7 @@ export class Input {
       if (!d) return;
       if (d.kind === 'build') {
         const w = this.toWorld(ev.clientX, ev.clientY);
-        this.handlers.onBuild(this.snap(w.x), this.snap(w.y), d.sx, d.sy);
+        this.handlers.onBuild(this.snap(w.x), this.snap(w.y), d.sx, d.sy, d.anchor);
       }
       if (d.kind === 'ball') this.handlers.onBallRelease();
       this.handlers.onBuildEnd();

@@ -58,17 +58,23 @@ export function createUI(handlers) {
     b.addEventListener('click', () => handlers.onTool(t.id));
     toolbar.appendChild(b);
   }
-  const sep = document.createElement('div');
-  sep.className = 'sep';
-  toolbar.appendChild(sep);
+  // V3: the action buttons used to live in this vertical toolbar, but
+  // with the presets + quake row added the column grew past the viewport
+  // and the bottom rows hid behind the status panel — the v3 playtest
+  // caught the preset/quake buttons as unclickable. Actions now live in
+  // their own horizontal bar along the bottom; the left column keeps the
+  // tools, presets and quake level, and fits.
+  const actionbar = document.createElement('div');
+  actionbar.id = 'actionbar';
   for (const a of ACTION_DEFS) {
     const b = document.createElement('button');
     b.className = 'action';
     b.dataset.action = a.id;
     b.textContent = a.label;
     b.addEventListener('click', () => handlers.onAction(a.id));
-    toolbar.appendChild(b);
+    actionbar.appendChild(b);
   }
+  hud.appendChild(actionbar);
   const presets = document.createElement('div');
   presets.className = 'presets';
   presets.innerHTML = '<label>Showcase presets</label>';
@@ -134,7 +140,7 @@ export function createUI(handlers) {
 
   const help = document.createElement('div');
   help.id = 'help';
-  help.innerHTML = 'Drag from a glowing joint to another joint to place a beam · Drag empty space to orbit · Scroll to zoom · 0 toggles orbit<br>Keys: 1–7 tools · T truck · G ball · Q quake · W wind · X TNT · D smash · R reset · Esc closes panels';
+  help.innerHTML = 'Drag from a glowing joint to build a beam — the far end becomes a new joint · Drag empty space to orbit · Scroll to zoom · 0 toggles orbit<br>Keys: 1–7 tools · T truck · G ball · Q quake · W wind · X TNT · D smash · R reset · Esc closes panels';
   hud.appendChild(help);
 
   let currentTool = 'wood';

@@ -76,8 +76,9 @@ function canAfford(cost) {
 }
 
 // V3: the nearest build joint (a beam endpoint or a pinned founded node)
-// within 1 m of a point, or null. Joints are what beams attach to.
-function nearestJoint(x, y) {
+// within 1 m of a point, as a particle INDEX, or null. Joints are what
+// beams attach to.
+function nearestJointIndex(x, y) {
   const ends = new Set();
   for (const b of engine.beams) {
     if (!b.alive) continue;
@@ -88,9 +89,24 @@ function nearestJoint(x, y) {
     if (engine.dead[i]) continue;
     if (engine.inv[i] !== 0 && !ends.has(i)) continue;
     const d = Math.hypot(engine.px[i] - x, engine.py[i] - y);
-    if (d < bestD) { bestD = d; best = { x: engine.px[i], y: engine.py[i] }; }
+    if (d < bestD) { bestD = d; best = i; }
   }
   return best;
+}
+
+function nearestJoint(x, y) {
+  const i = nearestJointIndex(x, y);
+  return i === null ? null : { x: engine.px[i], y: engine.py[i] };
+}
+
+// V3: the LIVE position of a grabbed joint. A beam attaches to the joint
+// you grabbed, wherever it has swayed to by release time — the v3
+// playtest showed a press-point anchor going stale while an unbraced beam
+// toppled, so the drag silently became an orbit instead of a beam.
+function anchorPos(idx) {
+  if (idx === null || idx === undefined) return null;
+  if (engine.dead[idx]) return null;
+  return { x: engine.px[idx], y: engine.py[idx] };
 }
 
 // V3: a valid build anchor — an existing joint, or a point on a bank, which
@@ -105,14 +121,17 @@ function anchorAt(x, y) {
 
 function placeBeam(kind, x1, y1, x2, y2) {
   if (Math.hypot(x2 - x1, y2 - y1) < 0.5) return;
-  // V3: both ends must anchor on a joint or a bank. A missed drag places
-  // nothing and charges nothing — the v2 game charged $5 for a beam that
-  // fell into the canyon invisible.
-  const a = anchorAt(x1, y1), b = anchorAt(x2, y2);
-  if (!a || !b) {
-    ui.toast('Drag from a glowing joint to another joint — beams need joints at both ends.');
+  // V3: a beam must START at a joint or a bank. The far end may be a
+  // joint (it snaps to it) or a free point, which becomes a new joint —
+  // that is how a structure grows upward. The v2 game charged $5 for a
+  // drag that started in empty space and ended in the canyon; now such a
+  // drag orbits instead and places nothing.
+  const a = anchorAt(x1, y1);
+  if (!a) {
+    ui.toast('Beams start at a glowing joint — drag from a joint, not from empty space.');
     return;
   }
+  const b = nearestJoint(x2, y2) || { x: x2, y: y2 };
   if (!canAfford(PARTS[kind].cost)) {
     ui.toast('Not enough budget left for that beam.');
     return;
@@ -169,7 +188,9 @@ function doAction(id) {
 
 new Input(canvas, renderer, {
   currentTool: () => ui.tool,
-  nearAnchor(x, y) { return !!anchorAt(x, y); },
+  anchorNode(x, y) { return nearestJointIndex(x, y); },
+  anchorPos(idx) { return anchorPos(idx); },
+  onBank(x, y) { return Math.abs(x) >= WORLD.gapHalf && Math.abs(y) <= 0.5; },
   ballNear(x, y) {
     if (!tools.ball) return false;
     const e = engine;
@@ -202,8 +223,14 @@ new Input(canvas, renderer, {
     }
   },
   onCloseResult() { ui.showResult(null); },
-  onBuild(x2, y2, x1, y1) {
+  onBuild(x2, y2, x1, y1, anchor) {
     const tool = ui.tool;
+    // V3: the beam starts at the LIVE position of the joint grabbed at
+    // press time — the joint may have swayed while the drag ran.
+    if (anchor !== null && anchor !== undefined && (tool === 'wood' || tool === 'steel' || tool === 'rope')) {
+      const p = anchorPos(anchor);
+      if (p) { x1 = p.x; y1 = p.y; }
+    }
     if (tool === 'wood' || tool === 'steel') placeBeam(tool, x1, y1, x2, y2);
     else if (tool === 'rope') {
       if (Math.hypot(x2 - x1, y2 - y1) < 0.5 || !canAfford(PARTS.rope.cost)) return;
@@ -226,14 +253,20 @@ new Input(canvas, renderer, {
     }
     // V3: the eraser works by dragging (onErase) — nothing to do on release.
   },
-  onBuildHover(x2, y2, x1, y1) {
+  onBuildHover(x2, y2, x1, y1, anchor) {
     const tool = ui.tool;
     if (tool === 'wood' || tool === 'steel' || tool === 'rope') {
-      // V3: the ghost seats on the anchors it will use — green only when
-      // both ends anchor and the budget covers it, red otherwise.
-      const a = anchorAt(x1, y1), b = anchorAt(x2, y2);
-      const ok = !!(a && b) && canAfford(PARTS[tool].cost);
-      renderer.showGhost(a ? a.x : x1, a ? a.y : y1, b ? b.x : x2, b ? b.y : y2, ok);
+      // V3: the ghost seats on the LIVE start anchor and snaps its far end
+      // to a joint when one is near — green only when the drag started on
+      // a joint and the budget covers it, red otherwise.
+      if (anchor !== null && anchor !== undefined) {
+        const p = anchorPos(anchor);
+        if (p) { x1 = p.x; y1 = p.y; }
+      }
+      const a = anchorAt(x1, y1);
+      const b = nearestJoint(x2, y2) || { x: x2, y: y2 };
+      const ok = !!a && canAfford(PARTS[tool].cost);
+      renderer.showGhost(a ? a.x : x1, a ? a.y : y1, b.x, b.y, ok);
     }
   },
   onBuildEnd() { renderer.hideGhost(); },

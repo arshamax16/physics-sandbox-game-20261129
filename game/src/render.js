@@ -598,16 +598,18 @@ export class Renderer {
   }
 
   updateFx(dt) {
-    // Blast flashes expand and fade over ~0.6 s, then leave the scene.
+    // Blast flashes expand and fade over ~1.1 s, then leave the scene.
+    // (V3 fix: the first pass faded at 1.7/s, so under a slow renderer the
+    // flash lived only ~2 frames and was never seen.)
     for (let i = this.flashes.length - 1; i >= 0; i--) {
       const f = this.flashes[i];
-      f.userData.life -= dt * 1.7;
+      f.userData.life -= dt * 0.9;
       if (f.userData.life <= 0) {
         this.fxGroup.remove(f);
         this.flashes.splice(i, 1);
         continue;
       }
-      f.scale.setScalar(0.6 + (1 - f.userData.life) * 6.5);
+      f.scale.setScalar(0.6 + (1 - f.userData.life) * 7.5);
       f.material.opacity = 0.95 * f.userData.life;
     }
     for (let i = this.puffs.length - 1; i >= 0; i--) {

@@ -49,6 +49,11 @@ body { font-family: Arial, Helvetica, sans-serif; color: #f2f0ea; }
 .swatch.rope { background: #d9c9a3; } .swatch.eraser { background: #f2f0ea; }
 #toolbar .sep { height: 1px; background: rgba(255,255,255,0.2); margin: 3px 0; }
 #toolbar .action { font-size: 12px; }
+#actionbar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+  display: flex; gap: 6px; pointer-events: auto; z-index: 3; }
+#actionbar button { background: rgba(20,24,40,0.78); color: #e8e6df; border: 1px solid rgba(255,255,255,0.15);
+  padding: 8px 12px; border-radius: 8px; font-size: 13px; cursor: pointer; backdrop-filter: blur(4px); white-space: nowrap; }
+#actionbar button:hover { border-color: #ffd27a; }
 #toolbar .presets { margin-top: 6px; }
 #toolbar .presets label { font-size: 10px; letter-spacing: 1.5px; color: #b9bdc9; }
 #toolbar .preset { width: 100%; margin-top: 4px; justify-content: center; }
@@ -84,5 +89,5 @@ body { font-family: Arial, Helvetica, sans-serif; color: #f2f0ea; }
   box-shadow: 0 4px 20px rgba(0,0,0,0.5); max-width: 80vw; text-align: center; }
 #toast.hidden { display: none; }
 
-#help { position: absolute; right: 14px; bottom: 14px; font-size: 12px; color: rgba(242,240,234,0.85);
+#help { position: absolute; right: 14px; bottom: 58px; font-size: 12px; color: rgba(242,240,234,0.85);
   text-shadow: 0 1px 4px rgba(0,0,0,0.9); text-align: right; max-width: 360px; line-height: 1.5; }

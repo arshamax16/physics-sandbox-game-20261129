@@ -209,7 +209,9 @@ export class Engine {
       const dx = this.px[i] - x, dy = this.py[i] - y;
       const d = Math.hypot(dx, dy);
       if (d > radius || d < 1e-6) continue;
-      const f = (1 - d / radius) * power;
+      // V3: cap the kick (~14 m/s) so blast debris stays in the frame
+      // instead of flying 100+ m up and breaking the height metric.
+      const f = Math.min((1 - d / radius) * power, 14);
       this.px[i] += (dx / d) * f * 0.016;
       this.py[i] += (dy / d) * f * 0.016 + f * 0.012;
       hit++;

@@ -196,31 +196,53 @@ export class Tools {
     }
   }
 
+  // V3: the nodes of the standing structure — everything reachable from a
+  // pinned (founded) joint through ALIVE, non-vehicle beams. Flung debris,
+  // the truck and the ball are not structure, so they no longer inflate
+  // the height or the span when a blast or a quake throws them across the
+  // yard (the v3 playtest caught a showcase "height" of 141.7 m — debris).
+  _structureNodes() {
+    const e = this.e;
+    const ballNode = this.ball ? this.ball.node : -1;
+    const ballPivot = this.ball ? this.ball.pivot : -1;
+    const seen = new Set();
+    const queue = [];
+    for (let i = 0; i < e.px.length; i++) {
+      if (e.dead[i] || e.inv[i] !== 0) continue;
+      if (i === ballPivot) continue; // the crane pivot hangs at 17 m
+      seen.add(i);
+      queue.push(i);
+    }
+    const adj = new Map();
+    for (const b of e.beams) {
+      if (!b.alive || b.vehicle) continue;
+      if (b.a === ballNode || b.b === ballNode) continue;
+      if (!adj.has(b.a)) adj.set(b.a, []);
+      if (!adj.has(b.b)) adj.set(b.b, []);
+      adj.get(b.a).push(b.b);
+      adj.get(b.b).push(b.a);
+    }
+    while (queue.length) {
+      const n = queue.pop();
+      for (const m of adj.get(n) || []) {
+        if (!seen.has(m)) { seen.add(m); queue.push(m); }
+      }
+    }
+    return seen;
+  }
+
   spanPercent() {
     let maxX = -WORLD.gapHalf;
-    for (const beam of this.e.beams) {
-      if (!beam.alive) continue;
-      const mx = (this.e.px[beam.a] + this.e.px[beam.b]) / 2;
-      if (mx > maxX) maxX = mx;
+    for (const n of this._structureNodes()) {
+      if (this.e.px[n] > maxX) maxX = this.e.px[n];
     }
     return Math.max(0, Math.min(100, ((maxX + WORLD.gapHalf) / (WORLD.gapHalf * 2)) * 100));
   }
 
   maxHeight() {
-    // Pinned joints (abutments, the ball's crane pivot) are not built height.
-    // V3: the truck's own body/wheels are not built height either — a parked
-    // truck used to report 1.4 m with nothing built at all.
-    const truckNodes = new Set();
-    if (this.truck) {
-      for (const n of this.truck.body) truckNodes.add(n);
-      for (const n of this.truck.wheels) truckNodes.add(n);
-    }
     let h = 0;
-    for (let i = 0; i < this.e.px.length; i++) {
-      if (this.e.dead[i] || this.e.inv[i] === 0) continue;
-      if (this.ball && i === this.ball.node) continue;
-      if (truckNodes.has(i)) continue;
-      if (this.e.py[i] > h) h = this.e.py[i];
+    for (const n of this._structureNodes()) {
+      if (this.e.py[n] > h) h = this.e.py[n];
     }
     return h;
   }
@@ -229,6 +251,11 @@ export class Tools {
     if (this.e.wind !== 0 && this.e.time > this.windUntil) this.e.wind = 0;
     this.tremor = Math.max(0, this.tremor - TREMOR.decayPerSec * dt);
     this.collideBall();
+    // V3: a part whose beams are all dead is gone — the yard forgets it,
+    // so the part count, the HUD and the render all show the collapse.
+    // Without this, TNT "destroyed" beams that still counted as standing
+    // parts (the v3 playtest caught parts 10 -> 10 after a detonation).
+    this.yard.parts = this.yard.parts.filter((p) => p.beams.some((bi) => this.e.beams[bi].alive));
     this.stats.broken += this.e.broken.length;
     if (this.e.broken.length > 0) {
       const b = this.e.broken[0];
@@ -288,10 +315,13 @@ export class Tools {
       } else {
         // V3: the truck is lost — it fell into the canyon or was wrecked.
         // The v2 game let it vanish into the dark with no word at all.
+        // The riverbed sits at y = -7, so "below -8" never fires: a truck
+        // in the canyon is lost once its centre drops below deck level.
         const ys = this.truck.body.map((n) => this.e.py[n]);
         const cy = ys.reduce((a, b) => a + b, 0) / ys.length;
         const dead = this.truck.body.every((n) => this.e.dead[n]);
-        if (!this.failed && (dead || cy < -8)) {
+        const inCanyon = Math.abs(cx) < WORLD.gapHalf;
+        if (!this.failed && (dead || (inCanyon && cy < -2))) {
           this.failed = true;
           this.stopTruck();
           this.result = {
