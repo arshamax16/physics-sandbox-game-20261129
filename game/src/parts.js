@@ -70,7 +70,8 @@ export class Yard {
   }
 
   addTnt(x, y) {
-    const part = this.box('tnt', x - 0.4, y - 0.4, 0.8, 0.8);
+    // V3: a 1.0 m crate (was 0.8) so the TNT reads on the yard at a glance.
+    const part = this.box('tnt', x - 0.5, y - 0.5, 1.0, 1.0);
     part.tnt = true;
     part.cx = x; part.cy = y;
     return part;
@@ -105,13 +106,27 @@ export class Yard {
   }
 
   eraseAt(x, y, r = 1.2) {
+    // V3: erase by distance to the beam SEGMENT, not just its endpoints.
+    // The v2 test only hit near a joint, so clicking the middle of a long
+    // beam erased nothing and the eraser read as broken.
     let removed = 0;
     for (const p of this.parts) {
       if (p.gone) continue;
-      const hit = p.nodes.some((n) => {
-        const dx = this.e.px[n] - x, dy = this.e.py[n] - y;
-        return dx * dx + dy * dy < r * r;
-      });
+      let hit = false;
+      if (p.nodes.length === 4) {
+        // Block (stone / TNT): centre test, or any edge segment.
+        let cx = 0, cy = 0;
+        for (const n of p.nodes) { cx += this.e.px[n]; cy += this.e.py[n]; }
+        cx /= 4; cy /= 4;
+        if (Math.hypot(cx - x, cy - y) < 1.0) hit = true;
+      }
+      if (!hit) {
+        for (const b of p.beams) {
+          const beam = this.e.beams[b];
+          if (!beam.alive) continue;
+          if (this.segDist(x, y, beam) < 0.7) { hit = true; break; }
+        }
+      }
       if (!hit) continue;
       p.gone = true;
       for (const b of p.beams) this.e.beams[b].alive = false;
@@ -119,6 +134,18 @@ export class Yard {
     }
     this.parts = this.parts.filter((p) => !p.gone);
     return removed;
+  }
+
+  // Distance from a point to a beam's segment.
+  segDist(x, y, beam) {
+    const e = this.e;
+    const ax = e.px[beam.a], ay = e.py[beam.a];
+    const bx = e.px[beam.b], by = e.py[beam.b];
+    const abx = bx - ax, aby = by - ay;
+    const len2 = abx * abx + aby * aby || 1e-9;
+    let t = ((x - ax) * abx + (y - ay) * aby) / len2;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(x - (ax + abx * t), y - (ay + aby * t));
   }
 
   clear() {

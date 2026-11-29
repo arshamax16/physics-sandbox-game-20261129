@@ -40,7 +40,8 @@ export const CHALLENGES = {
 
 export const TREMOR = {
   perPart: 7,        // meter fill per placed part (0-100)
-  decayPerSec: 1.2,  // slow bleed so careful builders stay safe
+  decayPerSec: 0.4,  // V3: slow bleed (was 1.2) — the meter must visibly
+                      // accumulate while a player builds, or it reads as dead
   autoQuakeLevel: 2, // level fired when the meter fills
   resetTo: 30,       // meter after an automatic quake
 };

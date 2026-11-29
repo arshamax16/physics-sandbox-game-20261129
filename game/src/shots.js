@@ -53,7 +53,7 @@ export function stageShot(name, game) {
     // the camera pulls back to dist 18 and aims at tx -8 (tower ~16° left
     // of centre). A higher pitch (0.32) looks down on the yard: the canyon
     // wall foreshortens to a thin band and the far-bank floor shows.
-    yard.demoTower(-13, 0, 6);
+    yard.demoTower(-13, 0, 10); // V3: 10 floors = 12 m, the tower target
     yard.demoBridge();
     yard.addTnt(-13, 1.2);
     yard.addTnt(-11.5, 1.2);

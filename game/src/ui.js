@@ -45,7 +45,7 @@ export function createUI(handlers) {
 
   const tremor = document.createElement('div');
   tremor.id = 'tremor';
-  tremor.innerHTML = '<label>TREMOR METER</label><div class="meter"><div class="fill"></div></div><small>Full meter = automatic quake</small>';
+  tremor.innerHTML = '<label>TREMOR METER <b id="tremor-pct">0%</b></label><div class="meter"><div class="fill"></div></div><small>Full meter = automatic quake</small>';
   hud.appendChild(tremor);
 
   const toolbar = document.createElement('div');
@@ -80,6 +80,20 @@ export function createUI(handlers) {
     presets.appendChild(b);
   }
   toolbar.appendChild(presets);
+  // V3: quake level picker — the tower challenge is judged at level 3,
+  // and the v2 game had no way to choose a level at all.
+  const quakeRow = document.createElement('div');
+  quakeRow.className = 'quakerow';
+  quakeRow.innerHTML = '<label>Quake level</label>';
+  for (const lv of [1, 2, 3]) {
+    const b = document.createElement('button');
+    b.className = 'quake-level';
+    b.dataset.level = String(lv);
+    b.textContent = String(lv);
+    b.addEventListener('click', () => handlers.onQuakeLevel(lv));
+    quakeRow.appendChild(b);
+  }
+  toolbar.appendChild(quakeRow);
   hud.appendChild(toolbar);
 
   const status = document.createElement('div');
@@ -93,14 +107,34 @@ export function createUI(handlers) {
     <div class="goal" id="st-goal"></div>`;
   hud.appendChild(status);
 
+  const backdrop = document.createElement('div');
+  backdrop.id = 'result-backdrop';
+  backdrop.className = 'hidden';
+  backdrop.addEventListener('click', () => showResult(null));
+  hud.appendChild(backdrop);
+
   const result = document.createElement('div');
   result.id = 'result';
   result.className = 'hidden';
   hud.appendChild(result);
 
+  // V3: one-line transient messages (invalid drag, tremor warning, quake
+  // verdicts) — the v2 game said nothing when things went wrong.
+  const toast = document.createElement('div');
+  toast.id = 'toast';
+  toast.className = 'hidden';
+  hud.appendChild(toast);
+  let toastTimer = null;
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.remove('hidden');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.add('hidden'), 2600);
+  }
+
   const help = document.createElement('div');
   help.id = 'help';
-  help.innerHTML = 'Drag between joints to span a beam · Drag empty space to orbit · Scroll to zoom · 0 toggles orbit';
+  help.innerHTML = 'Drag from a glowing joint to another joint to place a beam · Drag empty space to orbit · Scroll to zoom · 0 toggles orbit<br>Keys: 1–7 tools · T truck · G ball · Q quake · W wind · X TNT · D smash · R reset · Esc closes panels';
   hud.appendChild(help);
 
   let currentTool = 'wood';
@@ -123,11 +157,36 @@ export function createUI(handlers) {
   setTool('wood');
   setChallenge('bridge');
 
+  // V3: the result panel is closable — ✕ button, click on the backdrop,
+  // or Escape. The v2 panel had no close at all and blocked the screen
+  // until Reset.
+  function showResult(r) {
+    if (!r) {
+      result.classList.add('hidden');
+      backdrop.classList.add('hidden');
+      return;
+    }
+    const stars = r.points >= 1100 ? '★★★' : r.points >= 900 ? '★★' : '★';
+    result.innerHTML = '<button id="result-close" title="Close (Esc)">✕</button>' +
+      `<div class="stars">${stars}</div><h2>${r.title}</h2>` +
+      r.lines.map((l) => `<div>${l}</div>`).join('');
+    result.querySelector('#result-close').addEventListener('click', () => showResult(null));
+    result.classList.remove('hidden');
+    backdrop.classList.remove('hidden');
+  }
+
   return {
     get tool() { return currentTool; },
     get challenge() { return currentChallenge; },
     setTool,
     setChallenge,
+    showResult,
+    toast: showToast,
+    setQuakeLevel(level) {
+      quakeRow.querySelectorAll('.quake-level').forEach((b) => {
+        b.classList.toggle('active', Number(b.dataset.level) === level);
+      });
+    },
     update(state) {
       const spent = state.spent;
       const budget = state.budget;
@@ -143,16 +202,8 @@ export function createUI(handlers) {
         ? 'linear-gradient(90deg,#f2c200,#c1121f)'
         : 'linear-gradient(90deg,#7CFC00,#f2c200)';
       tremor.classList.toggle('danger', state.tremor > 80);
-    },
-    showResult(r) {
-      if (!r) {
-        result.classList.add('hidden');
-        return;
-      }
-      const stars = r.points >= 1100 ? '★★★' : r.points >= 900 ? '★★' : '★';
-      result.innerHTML = `<div class="stars">${stars}</div><h2>${r.title}</h2>` +
-        r.lines.map((l) => `<div>${l}</div>`).join('');
-      result.classList.remove('hidden');
+      const pct = document.getElementById('tremor-pct');
+      if (pct) pct.textContent = `${Math.round(state.tremor)}%`;
     },
   };
 }

@@ -1,5 +1,6 @@
 // input.js — mouse + keyboard. Drag between joints to span a beam, drag
 // empty space to orbit, wheel to zoom. All screen→world maths lives here.
+import * as THREE from '../vendor/three.module.min.js';
 import { WORLD } from './config.js';
 
 export class Input {
@@ -7,8 +8,15 @@ export class Input {
     this.canvas = canvas;
     this.renderer = renderer;
     this.handlers = handlers;
-    this.dragging = null;   // {kind: 'build'|'orbit'|'ball', sx, sy, wx, wy}
+    this.dragging = null;   // {kind: 'build'|'orbit'|'ball'|'erase', sx, sy, wx, wy}
     this.orbitOn = false;
+    // V3: one shared raycaster for screen→world. The old hand-rolled
+    // inversion divided by the wrong matrix element, so the ray pointed
+    // ~5x too steep off-centre: drags landed metres from the cursor, the
+    // ball could not be grabbed, and beams "vanished" into the canyon.
+    this.raycaster = new THREE.Raycaster();
+    this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+    this.hitPoint = new THREE.Vector3();
     this.bind();
   }
 
@@ -21,26 +29,10 @@ export class Input {
   }
 
   raycast(nx, ny) {
-    const cam = this.renderer.camera;
-    // Build the ray from NDC without importing three's Raycaster here:
-    // invert the view-projection by hand through the camera matrices.
-    const m = cam.matrixWorld.elements;
-    const p = cam.projectionMatrixInverse.elements;
-    // NDC point on the near plane, then into world space.
-    const cx = nx, cy = ny;
-    const vx = p[0] * cx + p[12];
-    const vy = p[5] * cy + p[13];
-    const vz = -1;
-    const vw = p[15];
-    let dx = vx / vw, dy = vy / vw, dz = vz;
-    // Transform direction by the camera world matrix (rotation only).
-    const ox = m[12], oy = m[13], oz = m[14];
-    const rdx = m[0] * dx + m[4] * dy + m[8] * dz;
-    const rdy = m[1] * dx + m[5] * dy + m[9] * dz;
-    const rdz = m[2] * dx + m[6] * dy + m[10] * dz;
-    if (Math.abs(rdz) < 1e-6) return { x: 0, y: 0 };
-    const t = -oz / rdz;
-    return { x: ox + rdx * t, y: oy + rdy * t };
+    this.raycaster.setFromCamera(new THREE.Vector2(nx, ny), this.renderer.camera);
+    const hit = this.raycaster.ray.intersectPlane(this.groundPlane, this.hitPoint);
+    if (!hit) return { x: 0, y: 0 };
+    return { x: this.hitPoint.x, y: this.hitPoint.y };
   }
 
   snap(v) {
@@ -61,11 +53,34 @@ export class Input {
         this.dragging = { kind: 'orbit', sx: ev.clientX, sy: ev.clientY };
         return;
       }
+      if (tool === 'eraser') {
+        // V3: the eraser works by dragging across parts, not by one click.
+        this.dragging = { kind: 'erase' };
+        this.handlers.onErase(this.snap(w.x), this.snap(w.y));
+        return;
+      }
+      if (tool === 'wheel' || tool === 'stone' || tool === 'tnt') {
+        // Click-to-place tools: press starts the placement click.
+        this.dragging = { kind: 'build', sx: this.snap(w.x), sy: this.snap(w.y), wx: w.x, wy: w.y };
+        return;
+      }
+      // V3: beam/rope drags start on a joint or a bank — dragging empty
+      // space orbits instead of silently spending money on a beam to
+      // nowhere. The footer says so, and now the code does it too.
+      if (!this.handlers.nearAnchor(w.x, w.y)) {
+        this.dragging = { kind: 'orbit', sx: ev.clientX, sy: ev.clientY };
+        return;
+      }
       this.dragging = { kind: 'build', sx: this.snap(w.x), sy: this.snap(w.y), wx: w.x, wy: w.y };
     });
     c.addEventListener('pointermove', (ev) => {
       const d = this.dragging;
-      if (!d) return;
+      if (!d) {
+        // Hover: joint highlight + eraser ring follow the cursor.
+        const w = this.toWorld(ev.clientX, ev.clientY);
+        this.handlers.onHover(w.x, w.y);
+        return;
+      }
       if (d.kind === 'orbit') {
         const o = this.renderer.orbit;
         o.yaw -= (ev.clientX - d.sx) * 0.005;
@@ -77,6 +92,12 @@ export class Input {
       if (d.kind === 'ball') {
         const w = this.toWorld(ev.clientX, ev.clientY);
         this.handlers.onBallDrag(w.x, w.y);
+        return;
+      }
+      if (d.kind === 'erase') {
+        const w = this.toWorld(ev.clientX, ev.clientY);
+        this.handlers.onErase(this.snap(w.x), this.snap(w.y));
+        this.handlers.onHover(w.x, w.y);
         return;
       }
       const w = this.toWorld(ev.clientX, ev.clientY);
@@ -97,6 +118,7 @@ export class Input {
     c.addEventListener('pointerleave', () => {
       this.dragging = null;
       this.handlers.onBuildEnd();
+      this.handlers.onHover(null, null);
     });
     c.addEventListener('wheel', (ev) => {
       ev.preventDefault();
@@ -119,6 +141,7 @@ export class Input {
       else if (k === 'r') this.handlers.onAction('reset');
       else if (k === '0') { this.orbitOn = !this.orbitOn; }
       else if (k === ' ') { ev.preventDefault(); this.handlers.onAction('truck'); }
+      else if (k === 'escape') this.handlers.onCloseResult();
     });
   }
 }

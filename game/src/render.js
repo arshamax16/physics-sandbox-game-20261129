@@ -87,6 +87,9 @@ function kindMaterial(kind) {
     color: kind === 'rope' ? 0xd9c9a3 : 0xffffff,
     roughness: kind === 'steel' ? 0.45 : 0.85,
     metalness: kind === 'steel' ? 0.55 : 0.05,
+    // V3: TNT glows dull red so the crate reads on the yard at a glance.
+    emissive: kind === 'tnt' ? 0x7a0a12 : 0x000000,
+    emissiveIntensity: kind === 'tnt' ? 0.8 : 0,
   });
   KIND_MAT[kind] = mat;
   return mat;
@@ -162,7 +165,10 @@ export class Renderer {
     riverGlow.rotation.x = -Math.PI / 2;
     riverGlow.position.set(0, -6.85, 0);
     this.buildLights.add(riverGlow);
-    this.buildLights.visible = false;
+    // V3: the rig is ON during interactive play too (shots.js still turns
+    // it off for staged scenes that don't want it). The v2 canyon read as
+    // a black void in play, so fallen parts and the truck vanished.
+    this.buildLights.visible = true;
     this.scene.add(this.buildLights);
 
     this.partsGroup = new THREE.Group();
@@ -194,6 +200,36 @@ export class Renderer {
     this.ghost = null;
     this.ballMesh = null;
     this.truckMeshes = [];
+
+    // V3: joint markers — every build joint gets a warm glowing dot, so a
+    // first-time player can SEE where beams attach. The v2 yard showed no
+    // joints at all, which is why manual building felt impossible.
+    this.jointMax = 600;
+    this.jointGeo = new THREE.BufferGeometry();
+    this.jointPos = new Float32Array(this.jointMax * 3);
+    this.jointGeo.setAttribute('position', new THREE.BufferAttribute(this.jointPos, 3));
+    this.jointPts = new THREE.Points(this.jointGeo, new THREE.PointsMaterial({
+      color: 0xffe9a8, size: 0.45, sizeAttenuation: true,
+      transparent: true, opacity: 0.95, depthWrite: false,
+    }));
+    this.jointPts.frustumCulled = false;
+    this.scene.add(this.jointPts);
+    // Hover highlight: a bright ring around the joint under the cursor.
+    this.hoverMarker = new THREE.Mesh(
+      new THREE.TorusGeometry(0.42, 0.07, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffe14d, transparent: true, opacity: 0.95, depthWrite: false }),
+    );
+    this.hoverMarker.visible = false;
+    this.scene.add(this.hoverMarker);
+    // Eraser ring: shows the erase radius at the cursor.
+    this.eraseRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.62, 0.78, 32),
+      new THREE.MeshBasicMaterial({ color: 0xff4444, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    this.eraseRing.visible = false;
+    this.scene.add(this.eraseRing);
+    // Blast flashes: expanding orange spheres, one per explosion.
+    this.flashes = [];
   }
 
   // Full reset: drop every part mesh so a fresh yard starts clean.
@@ -206,6 +242,8 @@ export class Renderer {
     if (this.ghost) { this.partsGroup.remove(this.ghost); this.ghost = null; }
     for (const p of this.puffs) this.fxGroup.remove(p);
     this.puffs = [];
+    for (const f of this.flashes) this.fxGroup.remove(f);
+    this.flashes = [];
     this.sparkLife.fill(0);
     this.shake = 0;
   }
@@ -227,7 +265,9 @@ export class Renderer {
       build: { yaw: -0.25, pitch: 0.18, dist: 20, tx: -2, ty: 2, tz: 0 },
       truck: { yaw: -0.35, pitch: 0.18, dist: 26, tx: 0, ty: 3, tz: 0 },
       result: { yaw: -0.25, pitch: 0.20, dist: 30, tx: 2, ty: 3.5, tz: 0 },
-      play: { yaw: -0.30, pitch: 0.24, dist: 28, tx: -2, ty: 4, tz: 0 },
+      // V3: higher and further back (was dist 28, pitch 0.24, tx -2) — the
+      // v2 opening framed the canyon too tight and low to read its shape.
+      play: { yaw: -0.28, pitch: 0.30, dist: 32, tx: 0, ty: 3.5, tz: 0 },
     };
     Object.assign(this.orbit, views[name] || views.play);
   }
@@ -432,10 +472,16 @@ export class Renderer {
       const sphere = new THREE.Mesh(this.sphereGeo, new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.4, metalness: 0.8 }));
       sphere.scale.setScalar(0.8);
       sphere.castShadow = true;
-      const chain = new THREE.Mesh(this.cylGeo, new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.6 }));
-      chain.scale.set(0.05, 1, 0.05);
-      g.add(sphere, chain);
-      g.userData = { sphere, chain };
+      // V3: the chain was a 0.05 black thread — invisible, so the ball
+      // looked like it floated. Thicker, pale steel now, plus a housing
+      // block at the crane pivot so the rig has something to hang from.
+      const chain = new THREE.Mesh(this.cylGeo, new THREE.MeshStandardMaterial({ color: 0x9a9a9a, roughness: 0.4, metalness: 0.7 }));
+      chain.scale.set(0.09, 1, 0.09);
+      const housing = new THREE.Mesh(this.boxGeo, new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.6, metalness: 0.5 }));
+      housing.scale.set(1.1, 0.8, 0.8);
+      housing.castShadow = true;
+      g.add(sphere, chain, housing);
+      g.userData = { sphere, chain, housing };
       this.ballMesh = g;
       this.partsGroup.add(g);
     }
@@ -448,6 +494,62 @@ export class Renderer {
     chain.position.set(dx / 2, dy / 2, 0);
     chain.scale.y = len;
     chain.rotation.z = Math.atan2(dy, dx) - Math.PI / 2;
+    this.ballMesh.userData.housing.position.set(dx, dy, 0);
+  }
+
+  // V3: refresh the joint dots from the live yard — one dot per joint
+  // (beam endpoint or pinned founded node). Called every frame.
+  syncJoints(engine, yard) {
+    const seen = new Set();
+    for (const b of engine.beams) {
+      if (!b.alive) continue;
+      seen.add(b.a); seen.add(b.b);
+    }
+    let n = 0;
+    for (let i = 0; i < engine.px.length && n < this.jointMax; i++) {
+      if (engine.dead[i]) continue;
+      if (engine.inv[i] !== 0 && !seen.has(i)) continue;
+      this.jointPos[n * 3] = engine.px[i];
+      this.jointPos[n * 3 + 1] = engine.py[i];
+      this.jointPos[n * 3 + 2] = 0.35;
+      n++;
+    }
+    this.jointGeo.setDrawRange(0, n);
+    this.jointGeo.attributes.position.needsUpdate = true;
+  }
+
+  // V3: ring around the joint under the cursor (null hides it).
+  setHoverJoint(j) {
+    if (!j) { this.hoverMarker.visible = false; return; }
+    this.hoverMarker.visible = true;
+    this.hoverMarker.position.set(j.x, j.y, 0.35);
+  }
+
+  // V3: red ring showing the eraser radius (null hides it).
+  showEraseRing(x, y) {
+    if (x === null || x === undefined) { this.eraseRing.visible = false; return; }
+    this.eraseRing.visible = true;
+    this.eraseRing.position.set(x, y, 0.35);
+  }
+
+  // V3: a real explosion — an expanding orange flash plus sparks and dust.
+  // The v2 blast was 60 sparks that faded in under a second and read as nothing.
+  spawnBlast(x, y) {
+    const flash = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 16, 12),
+      new THREE.MeshBasicMaterial({
+        color: 0xffb347, transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }),
+    );
+    flash.position.set(x, y, 0.4);
+    flash.scale.setScalar(0.6);
+    flash.userData = { life: 1 };
+    this.fxGroup.add(flash);
+    this.flashes.push(flash);
+    this.spawnSparks(x, y, 90);
+    this.spawnDust(x, y, 16, 2.5);
+    this.spawnDust(x, y, 8, 1.2);
   }
 
   showGhost(x1, y1, x2, y2, ok) {
@@ -496,6 +598,18 @@ export class Renderer {
   }
 
   updateFx(dt) {
+    // Blast flashes expand and fade over ~0.6 s, then leave the scene.
+    for (let i = this.flashes.length - 1; i >= 0; i--) {
+      const f = this.flashes[i];
+      f.userData.life -= dt * 1.7;
+      if (f.userData.life <= 0) {
+        this.fxGroup.remove(f);
+        this.flashes.splice(i, 1);
+        continue;
+      }
+      f.scale.setScalar(0.6 + (1 - f.userData.life) * 6.5);
+      f.material.opacity = 0.95 * f.userData.life;
+    }
     for (let i = this.puffs.length - 1; i >= 0; i--) {
       const p = this.puffs[i];
       p.userData.life -= dt * 0.9;

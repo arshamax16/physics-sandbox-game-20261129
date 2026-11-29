@@ -24,6 +24,8 @@ export class Tools {
     this.ball = null;
     this.result = null;
     this.crossed = false;
+    this.failed = false;
+    this.quakeEval = null;
     this.tremor = 0;
     this.stats = { placed: 0, broken: 0, detonated: 0 };
   }
@@ -93,13 +95,38 @@ export class Tools {
 
   fireQuake(level) {
     this.e.startQuake(level, 3);
+    // V3: remember the yard before the shaking, so step() can judge the
+    // quake once it ends — a tower challenge needs a pass/fail verdict.
+    this.quakeEval = {
+      challengeId: this.challengeId,
+      level,
+      heightBefore: this.maxHeight(),
+      spanBefore: this.spanPercent(),
+      until: this.e.time + 3,
+    };
     this.events.push({ type: 'quake', level });
   }
 
   gust() {
-    this.e.wind = 9;
-    this.windUntil = this.e.time + 2;
+    // V3: 14 m/s² for 2.5 s (was 9 for 2 s) — a gust must visibly push
+    // light structures and loose parts, not just rustle the windsock.
+    this.e.wind = 14;
+    this.windUntil = this.e.time + 2.5;
     this.events.push({ type: 'wind' });
+  }
+
+  // V3: presets (Demo Tower / Demo Bridge) feed the Tremor Meter too, so
+  // the meter moves whenever the yard grows. Staged screenshots call the
+  // yard directly and never go through here, so their scenes stay fixed.
+  addTremor(parts) {
+    for (let i = 0; i < parts; i++) {
+      this.tremor = Math.min(100, this.tremor + TREMOR.perPart);
+      if (this.tremor >= 100) {
+        this.tremor = TREMOR.resetTo;
+        this.fireQuake(TREMOR.autoQuakeLevel);
+        this.events.push({ type: 'tremor-quake', level: TREMOR.autoQuakeLevel });
+      }
+    }
   }
 
   detonateAllTnt() {
@@ -107,8 +134,22 @@ export class Tools {
     for (const part of [...this.yard.parts]) {
       if (!part.tnt || part.gone) continue;
       const cx = part.cx ?? 0, cy = part.cy ?? 0;
-      this.e.detonate(cx, cy, 5, 26);
+      this.e.detonate(cx, cy, 5, 34);
       for (const b of part.beams) this.e.beams[b].alive = false;
+      // V3: the blast itself breaks structure. The old code only flung
+      // particles and trusted the strain solver to snap beams — but the
+      // 25 constraint passes re-absorb the impulse before checkBreaks ever
+      // sees it, so TNT visibly did nothing. Every non-vehicle beam whose
+      // midpoint is inside the blast now snaps outright.
+      for (const b of this.e.beams) {
+        if (!b.alive || b.vehicle) continue;
+        const mx = (this.e.px[b.a] + this.e.px[b.b]) / 2;
+        const my = (this.e.py[b.a] + this.e.py[b.b]) / 2;
+        if (Math.hypot(mx - cx, my - cy) <= 4.5) {
+          b.alive = false;
+          this.e.broken.push(b);
+        }
+      }
       part.gone = true;
       count++;
       this.events.push({ type: 'tnt', x: cx, y: cy });
@@ -138,14 +179,16 @@ export class Tools {
       let dx = bx - px, dy = by - py;
       const d = Math.hypot(dx, dy);
       if (d < ball.radius + 0.15 && d > 1e-6) {
-        const push = (ball.radius + 0.15 - d) * 0.6;
+        // V3: a harder shove (was 0.6 push / 0.35 velocity transfer) — the
+        // ball must break beams on contact instead of nudging them.
+        const push = (ball.radius + 0.15 - d) * 0.9;
         const nx = dx / d, ny = dy / d;
         for (const n of [beam.a, beam.b]) {
           if (e.inv[n] === 0) continue;
           e.px[n] -= nx * push;
           e.py[n] -= ny * push;
-          e.ox[n] -= bvx * 0.35;
-          e.oy[n] -= bvy * 0.35;
+          e.ox[n] -= bvx * 0.5;
+          e.oy[n] -= bvy * 0.5;
         }
         e.ox[ball.node] += bvx * 0.12;
         e.oy[ball.node] += bvy * 0.12;
@@ -165,10 +208,18 @@ export class Tools {
 
   maxHeight() {
     // Pinned joints (abutments, the ball's crane pivot) are not built height.
+    // V3: the truck's own body/wheels are not built height either — a parked
+    // truck used to report 1.4 m with nothing built at all.
+    const truckNodes = new Set();
+    if (this.truck) {
+      for (const n of this.truck.body) truckNodes.add(n);
+      for (const n of this.truck.wheels) truckNodes.add(n);
+    }
     let h = 0;
     for (let i = 0; i < this.e.px.length; i++) {
       if (this.e.dead[i] || this.e.inv[i] === 0) continue;
       if (this.ball && i === this.ball.node) continue;
+      if (truckNodes.has(i)) continue;
       if (this.e.py[i] > h) h = this.e.py[i];
     }
     return h;
@@ -187,6 +238,32 @@ export class Tools {
         y: (this.e.py[b.a] + this.e.py[b.b]) / 2,
         n: this.e.broken.length,
       });
+    }
+    // V3: judge a quake once the shaking stops. A tower challenge gets a
+    // pass/fail panel; other challenges get a one-line verdict.
+    if (this.quakeEval && this.e.time > this.quakeEval.until) {
+      const q = this.quakeEval;
+      this.quakeEval = null;
+      const h = this.maxHeight();
+      if (q.challengeId === 'tower') {
+        const stood = h >= CHALLENGES.tower.targetHeight - 0.5;
+        this.result = {
+          title: stood ? '★ TOWER STOOD!' : '✖ TOWER FELL!',
+          points: 0,
+          lines: stood
+            ? [`Still ${h.toFixed(1)} m after quake level ${q.level}.`, 'The tower survived.']
+            : [`Only ${h.toFixed(1)} m left after quake level ${q.level}.`, 'Build wider at the base, lighter at the top.'],
+        };
+        this.events.push({ type: 'quake-verdict', stood });
+      } else {
+        const s = this.spanPercent();
+        this.events.push({
+          type: 'quake-note',
+          text: s < q.spanBefore - 5
+            ? `Quake level ${q.level} damaged the bridge — span ${Math.round(s)}%.`
+            : `Quake level ${q.level} — the bridge held at ${Math.round(s)}% span.`,
+        });
+      }
     }
     // Truck crossed the far bank?
     if (this.truck && !this.crossed) {
@@ -208,6 +285,25 @@ export class Tools {
           ],
         };
         this.events.push({ type: 'crossed', points });
+      } else {
+        // V3: the truck is lost — it fell into the canyon or was wrecked.
+        // The v2 game let it vanish into the dark with no word at all.
+        const ys = this.truck.body.map((n) => this.e.py[n]);
+        const cy = ys.reduce((a, b) => a + b, 0) / ys.length;
+        const dead = this.truck.body.every((n) => this.e.dead[n]);
+        if (!this.failed && (dead || cy < -8)) {
+          this.failed = true;
+          this.stopTruck();
+          this.result = {
+            title: '✖ TRUCK LOST!',
+            points: 0,
+            lines: [
+              'The bridge gave way under the truck.',
+              'Brace it — one diagonal per panel — or build it in steel.',
+            ],
+          };
+          this.events.push({ type: 'failed' });
+        }
       }
     }
   }

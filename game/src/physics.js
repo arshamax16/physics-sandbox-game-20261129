@@ -218,7 +218,9 @@ export class Engine {
   }
 
   startQuake(level, seconds = 3) {
-    this.quake.amp = 3.2 * level;
+    // V3: 5.0 * level (was 3.2) — a level-3 quake now peaks near gravity,
+    // so it visibly shakes structures instead of only swinging the ball.
+    this.quake.amp = 5.0 * level;
     this.quake.until = this.time + seconds;
   }
 
